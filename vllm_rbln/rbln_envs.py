@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     VLLM_RBLN_SAMPLER: bool = True
     VLLM_RBLN_ENABLE_WARM_UP: bool = True
     VLLM_RBLN_USE_VLLM_MODEL: bool = False
+    VLLM_RBLN_SPLIT_DECODE_BATCH: bool = False
     VLLM_RBLN_SPECIALIZE_MOE_DECODE: bool = True
     VLLM_RBLN_FLASH_CAUSAL_ATTN: bool = True
     VLLM_RBLN_BATCH_ATTN_OPT: bool = False
@@ -117,6 +118,10 @@ def get_decode_batch_bucket_manual_buckets() -> list[int]:
 # extended environments
 environment_variables = {
     **vllm_envs,
+    # Experimental exact-cover decode splitting for Optimum text CausalLM.
+    "VLLM_RBLN_SPLIT_DECODE_BATCH": lambda: (
+        os.environ.get("VLLM_RBLN_SPLIT_DECODE_BATCH", "0").lower() in ("true", "1")
+    ),
     # If true, will compile models using torch.compile.
     # Otherwise, run the CPU eager mode, if possible.
     "VLLM_RBLN_COMPILE_MODEL": (

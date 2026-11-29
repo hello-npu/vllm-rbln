@@ -15,7 +15,9 @@ import torch
 from vllm.config import VllmConfig
 from vllm.model_executor.models.interfaces import SupportsLoRA
 
+import vllm_rbln.rbln_envs as envs
 from vllm_rbln.logger import init_logger
+from vllm_rbln.utils.optimum.bucket import plan_decode_buckets
 
 from .base import ModelInputForRBLN, version_error
 from .model_base import RBLNOptimumDecoderMixin, RBLNOptimumModelBase
@@ -51,6 +53,37 @@ class RBLNOptimumForCausalLM(
 
         request_nums = input_ids.shape[0]
         is_prompt = model_input.is_prompt
+
+        if (
+            not is_prompt
+            and envs.VLLM_RBLN_SPLIT_DECODE_BATCH
+            and self.use_multiple_decoder
+            # These features carry extra per-row state not sliced below.
+            and not any(
+                getattr(self.model.rbln_config, feature, False)
+                for feature in ("use_lora", "use_local_attention", "use_position_ids")
+            )
+        ):
+            plan = plan_decode_buckets(request_nums, self.decoder_batch_sizes)
+            if len(plan) > 1:
+                outputs = []
+                offset = 0
+                for batch_size in plan:
+                    end = offset + batch_size
+                    # Keep global KV block IDs: only request rows are sliced.
+                    chunk = self.preprocess_for_decoder(
+                        False,
+                        block_tables[offset:end],
+                        input_ids[offset:end],
+                        cache_position[offset:end],
+                        dummy_block=dummy_block,
+                    )
+                    selected = chunk.pop("padded_batch_size")
+                    decoder = self.model.decoders[selected]
+                    # Runtime output buffers may be reused by subsequent calls.
+                    outputs.append(decoder(**chunk).logits[:batch_size].clone())
+                    offset = end
+                return torch.cat(outputs, dim=0)
 
         kwargs = self.preprocess_for_decoder(
             is_prompt, block_tables, input_ids, cache_position, dummy_block=dummy_block
